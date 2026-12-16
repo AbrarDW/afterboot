@@ -18,7 +18,7 @@ type Result struct {
 
 type Runner struct {
 	Open    func() []core.Window
-	Launch  func(exe, args string) error
+	Launch  func(core.Step) error
 	Place   func(handle uintptr, p core.Placement) error
 	Timeout time.Duration // how long to wait for apps to appear
 	Poll    time.Duration
@@ -28,10 +28,11 @@ type Runner struct {
 	Recheck       time.Duration // pause before correcting windows that moved themselves
 }
 
-func lower(exe string) string { return strings.ToLower(exe) }
+func (r Runner) open() []core.Window { return core.Expand(r.Open()) }
 
 func (r Runner) Run(saved []core.Window) []Result {
-	open := r.Open()
+	saved = core.Expand(saved)
+	open := r.open()
 	steps := core.Plan(saved, open)
 	placer := newPlacer(saved, r.Place)
 	placer.pass(open, true)
@@ -39,26 +40,26 @@ func (r Runner) Run(saved []core.Window) []Result {
 	results := make([]Result, len(steps))
 	waiting := map[int]bool{}
 	for i, s := range steps {
-		results[i] = Result{Name: s.Name, Status: string(s.Action), Detail: s.Reason, OK: s.Action == core.ActionAlreadyOpen}
+		results[i] = Result{Name: s.Window.Name(), Status: string(s.Action), Detail: s.Reason, OK: s.Action == core.ActionAlreadyOpen}
 		if s.Action != core.ActionLaunch {
 			continue
 		}
-		if err := r.Launch(s.Exe, s.Args); err != nil {
+		if err := r.Launch(s); err != nil {
 			results[i].Status, results[i].Detail = "failed", err.Error()
 			continue
 		}
 		waiting[i] = true
-		launched[lower(s.Exe)] = true
+		launched[core.Key(s.Window)] = true
 	}
 	for deadline := time.Now().Add(r.Timeout); len(waiting) > 0; {
-		open := r.Open()
+		open := r.open()
 		placer.pass(open, true)
 		running := map[string]bool{}
 		for _, w := range open {
-			running[lower(w.Exe)] = true
+			running[core.Key(w)] = true
 		}
 		for i := range waiting {
-			if running[lower(steps[i].Exe)] {
+			if running[core.Key(steps[i].Window)] {
 				results[i].Status, results[i].OK = "reopened", true
 				delete(waiting, i)
 			}
@@ -70,19 +71,19 @@ func (r Runner) Run(saved []core.Window) []Result {
 	}
 	for i := range waiting {
 		results[i].Status, results[i].Detail = "no window seen", "started, but no window appeared in time"
-		delete(launched, lower(steps[i].Exe))
+		delete(launched, core.Key(steps[i].Window))
 	}
 
 	// Later windows of the same apps, and main windows that follow a splash screen.
 	for start := time.Now(); ; time.Sleep(r.Poll) {
 		waited := time.Since(start)
-		placer.pass(r.Open(), waited < r.Loose)
+		placer.pass(r.open(), waited < r.Loose)
 		if !placer.missing(launched) || waited >= r.Settle {
 			break
 		}
 	}
 	time.Sleep(r.Recheck)
-	placer.pass(r.Open(), false)
+	placer.pass(r.open(), false)
 	placer.again()
 	return results
 }

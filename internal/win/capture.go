@@ -29,6 +29,7 @@ var (
 	pGetAppID      = kernel32.NewProc("GetApplicationUserModelId")
 	pPropStore     = shell32.NewProc("SHGetPropertyStoreForWindow")
 	pPropClear     = ole32.NewProc("PropVariantClear")
+	pCoCreate      = ole32.NewProc("CoCreateInstance")
 )
 
 const (
@@ -68,6 +69,7 @@ func OpenWindows() []core.Window {
 
 	monitors := listMonitors()
 	cache := map[uint32]process{}
+	var folders map[uintptr][]core.Folder // read only if Explorer is open
 	var out []core.Window
 	for _, hwnd := range topLevel() {
 		// Skip our own windows before reading any title. Reading one waits for
@@ -90,7 +92,7 @@ func OpenWindows() []core.Window {
 			p = readProcess(pid)
 			cache[pid] = p
 		}
-		w := core.Window{Title: title, Class: class, Kind: core.KindDesktop,
+		w := core.Window{TitleID: titleID(title), Class: class, Kind: core.KindDesktop,
 			Exe: p.exe, Args: p.args, AppID: p.appID, Elevated: p.elevated}
 		switch {
 		case class == classFrame:
@@ -99,7 +101,13 @@ func OpenWindows() []core.Window {
 			if class != "CabinetWClass" { // desktop, taskbar and so on
 				continue
 			}
+			if folders == nil {
+				if folders = explorerFolders(); folders == nil {
+					folders = map[uintptr][]core.Folder{}
+				}
+			}
 			w.Kind, w.Args = core.KindExplorer, ""
+			w.Folders = visibleFirst(folders[hwnd], title)
 		case p.appID != "":
 			w.Kind = core.KindPackaged
 		case class == "ConsoleWindowClass":

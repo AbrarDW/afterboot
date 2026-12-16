@@ -42,11 +42,15 @@ func TestPlan(t *testing.T) {
 		{Exe: `C:\admin.exe`, Kind: KindDesktop, Elevated: true},
 		{Exe: `C:\cmd.exe`, Kind: KindConsole, Args: "/c deploy.bat"},
 		{Exe: `C:\python.exe`, Kind: KindConsole, Args: "job.py"},
-		{Title: "Downloads", Kind: KindExplorer},
-		{Title: "Calculator", Kind: KindPackaged, AppID: "calc!App"},
+		{Kind: KindExplorer, Folders: []Folder{{`C:\Down`, "Down"}, {`D:\Open`, "Open"}}},
+		{Kind: KindExplorer},
+		{Kind: KindPackaged, AppID: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"},
 		{Exe: `C:\Taskmgr.exe`, Kind: KindDesktop},
 	}
-	open := []Window{{Exe: `c:\OPEN.exe`, Kind: KindDesktop}}
+	open := []Window{
+		{Exe: `c:\OPEN.exe`, Kind: KindDesktop},
+		{Kind: KindExplorer, Folders: []Folder{{`C:\Other`, "Other"}, {`d:\open`, "Open"}}},
+	}
 	want := []struct {
 		action Action
 		name   string
@@ -59,16 +63,31 @@ func TestPlan(t *testing.T) {
 		{ActionAdmin, "admin", ""},
 		{ActionLaunch, "cmd", ""},
 		{ActionSkip, "python", ""},
-		{ActionNotSupported, "Downloads", ""},
-		{ActionNotSupported, "Calculator", ""},
+		{ActionLaunch, "Down", ""},
+		{ActionAlreadyOpen, "Open", ""},
+		{ActionSkip, "File Explorer", ""},
+		{ActionLaunch, "Calculator", ""},
 	}
 	got := Plan(saved, open)
 	if len(got) != len(want) {
 		t.Fatalf("got %d steps, want %d: %+v", len(got), len(want), got)
 	}
 	for i, w := range want {
-		if got[i].Action != w.action || got[i].Name != w.name || got[i].Args != w.args {
+		if got[i].Action != w.action || got[i].Window.Name() != w.name || got[i].Args != w.args {
 			t.Errorf("step %d = %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
+func TestStoreAppName(t *testing.T) {
+	for id, want := range map[string]string{
+		"Microsoft.Paint_8wekyb3d8bbwe!App":                                                   "Paint",
+		"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel": "Settings",
+		"Claude_pzs8sxrjxfjjc!Claude":                                                         "Claude",
+		"Vendor.Windows_x!App":                                                                "Windows",
+	} {
+		if got := storeAppName(id); got != want {
+			t.Errorf("%s: got %s", id, got)
 		}
 	}
 }

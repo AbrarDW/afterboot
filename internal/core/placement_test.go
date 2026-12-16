@@ -42,7 +42,7 @@ func TestFit(t *testing.T) {
 
 func TestMatch(t *testing.T) {
 	win := func(h uintptr, exe, class, title string) Window {
-		return Window{Handle: h, Kind: KindDesktop, Exe: exe, Class: class, Title: title}
+		return Window{Handle: h, Kind: KindDesktop, Exe: exe, Class: class, TitleID: title}
 	}
 	saved := []Window{
 		win(0, `C:\a.exe`, "Main", "one"),
@@ -62,5 +62,21 @@ func TestMatch(t *testing.T) {
 	}
 	if got := Match(saved, open, map[uintptr]bool{3: true}, false); !reflect.DeepEqual(got, []int{0, 1, -1}) {
 		t.Errorf("loose pass should accept another type: %v", got)
+	}
+}
+
+func TestExpandTabs(t *testing.T) {
+	w := Window{Kind: KindExplorer, Handle: 7, Folders: []Folder{{`C:\a`, "a"}, {`C:\b`, "b"}},
+		Placement: &Placement{State: StateNormal, Rect: Rect{0, 0, 100, 100}}}
+	got := Expand([]Window{w})
+	if len(got) != 2 || got[0].Placement.Rect != (Rect{0, 0, 100, 100}) || got[1].Placement.Rect != (Rect{30, 30, 130, 130}) {
+		t.Fatalf("%+v", got)
+	}
+	if !reflect.DeepEqual(Expand(got), got) {
+		t.Error("expanding twice changed something")
+	}
+	// Both tabs are still in one open window, so only one of them may move it.
+	if pairs := Match(got, Expand([]Window{w}), nil, true); pairs[0] != 0 || pairs[1] != -1 {
+		t.Errorf("pairs = %v", pairs)
 	}
 }

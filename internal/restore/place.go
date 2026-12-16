@@ -60,10 +60,10 @@ func (p *placer) again() {
 	}
 }
 
-// missing reports whether a window of one of these programs is still to come.
-func (p *placer) missing(exes map[string]bool) bool {
+// missing reports whether a window of something we launched is still to come.
+func (p *placer) missing(launched map[string]bool) bool {
 	for i, w := range p.saved {
-		if p.matched[i] == 0 && exes[lower(w.Exe)] {
+		if p.matched[i] == 0 && launched[core.Key(w)] {
 			return true
 		}
 	}

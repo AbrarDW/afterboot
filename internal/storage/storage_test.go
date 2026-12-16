@@ -9,7 +9,7 @@ import (
 )
 
 func snap(title string, session core.Session) core.Snapshot {
-	return core.Snapshot{Version: core.SnapshotVersion, Session: session, Windows: []core.Window{{Title: title}}}
+	return core.Snapshot{Version: core.SnapshotVersion, Session: session, Windows: []core.Window{{TitleID: title}}}
 }
 
 func pointTitle(t *testing.T, s Store) string {
@@ -18,7 +18,7 @@ func pointTitle(t *testing.T, s Store) string {
 	if err != nil || len(p.Windows) != 1 {
 		t.Fatalf("restore point: %+v, %v", p, err)
 	}
-	return p.Windows[0].Title
+	return p.Windows[0].TitleID
 }
 
 func TestPromoteOldSession(t *testing.T) {
@@ -51,7 +51,7 @@ func TestPromoteOldSession(t *testing.T) {
 func TestDamagedFiles(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	for _, name := range []string{currentFile, restorePointFile, settingsFile, stateFile} {
-		os.WriteFile(s.path(name), []byte(`{"version":2,`), 0o600)
+		os.WriteFile(s.path(name), []byte(`{"version":3,`), 0o600)
 	}
 	if s.PromoteOldSession(5) == nil {
 		t.Error("damaged current snapshot accepted")

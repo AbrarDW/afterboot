@@ -22,8 +22,8 @@ func TestRun(t *testing.T) {
 			return open
 		},
 		Place: func(uintptr, core.Placement) error { return nil },
-		Launch: func(exe, _ string) error {
-			if exe == `C:\gone.exe` {
+		Launch: func(s core.Step) error {
+			if s.Window.Exe == `C:\gone.exe` {
 				return errors.New("gone")
 			}
 			return nil
@@ -45,7 +45,7 @@ func TestRun(t *testing.T) {
 
 // A splash screen appears first, then the real window, which later moves itself.
 func TestPositionsAfterSplash(t *testing.T) {
-	saved := core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop, Class: "Main", Title: "doc",
+	saved := core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop, Class: "Main", TitleID: "doc",
 		Placement: &core.Placement{State: core.StateNormal, Rect: core.Rect{Left: 10, Right: 20}}}
 	polls := 0
 	placed := map[uintptr]int{}
@@ -64,7 +64,7 @@ func TestPositionsAfterSplash(t *testing.T) {
 			}
 			return []core.Window{w}
 		},
-		Launch: func(string, string) error { return nil },
+		Launch: func(core.Step) error { return nil },
 		Place:  func(h uintptr, _ core.Placement) error { placed[h]++; return nil },
 	}
 	res := r.Run([]core.Window{saved})

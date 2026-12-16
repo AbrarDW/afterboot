@@ -11,7 +11,7 @@ func Match(saved, open []Window, taken map[uintptr]bool, strict bool) []int {
 	for i := range pairs {
 		pairs[i] = -1
 	}
-	used := map[int]bool{}
+	used := map[uintptr]bool{}
 	for want := 3; want >= 0; want-- { // best matches first
 		if strict && want < 2 {
 			break
@@ -21,10 +21,10 @@ func Match(saved, open []Window, taken map[uintptr]bool, strict bool) []int {
 				continue
 			}
 			for j, o := range open {
-				if used[j] || taken[o.Handle] || appKeyForMatch(s) != appKeyForMatch(o) || score(s, o) != want {
+				if used[o.Handle] || taken[o.Handle] || Key(s) != Key(o) || score(s, o) != want {
 					continue
 				}
-				pairs[i], used[j] = j, true
+				pairs[i], used[o.Handle] = j, true
 				break
 			}
 		}
@@ -37,16 +37,8 @@ func score(a, b Window) int {
 	if a.Class == b.Class {
 		n += 2
 	}
-	if a.Title == b.Title {
+	if a.TitleID == b.TitleID {
 		n++
 	}
 	return n
-}
-
-// appKeyForMatch is appKey, except that any Explorer window may be compared by title.
-func appKeyForMatch(w Window) string {
-	if w.Kind == KindExplorer {
-		return "explorer"
-	}
-	return appKey(w)
 }
