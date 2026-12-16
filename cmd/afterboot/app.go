@@ -1,0 +1,309 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"afterboot/internal/core"
+	"afterboot/internal/dialog"
+	"afterboot/internal/restore"
+	"afterboot/internal/storage"
+	"afterboot/internal/tray"
+	"afterboot/internal/win"
+)
+
+type app struct {
+	store   storage.Store
+	session core.Session
+	tray    *tray.Tray
+
+	busy       sync.Mutex    // held during a restore or a save by hand
+	waiting    atomic.Bool   // in the delay after sign-in
+	restoreNow chan struct{} // ends that delay early
+
+	saveMu   sync.Mutex  // held while the current snapshot is written
+	settled  atomic.Bool // the sign-in restore is finished, cancelled or skipped
+	shutdown atomic.Bool // Windows is closing apps, so what's open means nothing
+
+	mu       sync.Mutex // guards the fields below
+	settings core.Settings
+	report   string
+}
+
+func newApp(store storage.Store, session core.Session) *app {
+	a := &app{store: store, session: session, restoreNow: make(chan struct{}, 1)}
+	a.tray = &tray.Tray{
+		OnBalloonClick: func() { go a.showReport() },
+		OnShutdown:     a.onShutdown,
+		OnShutdownCancelled: func() {
+			a.shutdown.Store(false)
+			log.Print("shutdown cancelled; automatic snapshots continue")
+		},
+	}
+	a.tray.Items = []tray.Item{
+		{Label: "Restore now", Run: func() { go a.onRestore() }},
+		{Label: "Save snapshot now", Run: func() { go a.onSave() }},
+		{},
+		{Label: "Pause", Run: a.onPause, Checked: func() bool { return a.currentSettings().Paused }},
+		{Label: "Start at sign-in", Run: a.onAutoStart, Checked: win.AutoStartEnabled},
+		{},
+		{Label: "Quit", Run: a.tray.Quit},
+	}
+	return a
+}
+
+// loadSettings reports whether this is the first run.
+func (a *app) loadSettings() bool {
+	set, err := a.store.LoadSettings()
+	a.settings = set
+	if errors.Is(err, os.ErrNotExist) {
+		if err := a.store.SaveSettings(set); err != nil {
+			log.Print(err)
+		}
+		return true
+	} else if err != nil {
+		log.Printf("using default settings: %v", err)
+	}
+	return false
+}
+
+func (a *app) currentSettings() core.Settings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings
+}
+
+func tip(paused bool) string {
+	if paused {
+		return "Afterboot (paused)"
+	}
+	return "Afterboot"
+}
+
+func (a *app) run(autostart bool) error {
+	log.Printf("started; signed in at %s", time.Unix(0, int64(a.session)).Format(time.DateTime))
+	if err := a.store.PromoteOldSession(a.session); err != nil {
+		log.Printf("couldn't use the last automatic snapshot: %v", err)
+	}
+	a.tray.Tip = tip(a.currentSettings().Paused)
+	a.busy.Lock()
+	return a.tray.Run(func() { go a.background(autostart) })
+}
+
+// background restores the last session if needed, then saves snapshots until exit.
+func (a *app) background(autostart bool) {
+	a.restoreAfterSignIn(autostart)
+	if err := a.store.SetHandled(a.session); err != nil {
+		log.Print(err)
+	}
+	a.settled.Store(true)
+	a.busy.Unlock()
+	for {
+		a.autoSave("automatic")
+		time.Sleep(time.Duration(a.currentSettings().SnapshotMinutes) * time.Minute)
+	}
+}
+
+func (a *app) restoreAfterSignIn(autostart bool) {
+	point, err := a.store.LoadRestorePoint()
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Print(err)
+		}
+		return
+	}
+	set := a.currentSettings()
+	if ok, why := core.ShouldAutoRestore(set, point, a.session, a.store.Handled()); !ok {
+		log.Printf("no automatic restore: %s", why)
+		return
+	}
+	asked := false
+	if autostart {
+		a.waiting.Store(true)
+		select {
+		case <-time.After(time.Duration(set.BootDelaySeconds) * time.Second):
+		case <-a.restoreNow:
+			asked = true
+		}
+		a.waiting.Store(false)
+	}
+	if set = a.currentSettings(); set.Paused && !asked {
+		log.Print("no automatic restore: paused during the delay")
+		return
+	}
+	launches := 0
+	for _, s := range core.Plan(point.Windows, win.OpenWindows()) {
+		if s.Action == core.ActionLaunch {
+			launches++
+		}
+	}
+	if set.ShowCountdown && !asked && launches > 0 {
+		ok, err := dialog.Countdown(launches, set.CountdownSeconds)
+		if err != nil {
+			log.Printf("restoring without a countdown: %v", err)
+		} else if !ok {
+			log.Print("restore cancelled")
+			a.tell("Restore cancelled", "You can still choose Restore now from the menu.")
+			return
+		}
+	}
+	res := a.restore(point)
+	for _, r := range res {
+		if !r.OK {
+			a.showResult(res)
+			return
+		}
+	}
+}
+
+// autoSave updates the current snapshot unless that would replace it with something worse.
+func (a *app) autoSave(kind string) {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	if !a.settled.Load() || a.currentSettings().Paused || (a.shutdown.Load() && kind != "final") {
+		return
+	}
+	start := time.Now()
+	snap := a.capture()
+	if a.shutdown.Load() && kind != "final" {
+		return // apps may have been closing while we looked
+	}
+	if err := a.store.SaveCurrent(snap); err != nil {
+		log.Printf("%s snapshot failed: %v", kind, err)
+		return
+	}
+	log.Printf("%s snapshot: %d windows in %v", kind, len(snap.Windows), time.Since(start).Round(time.Millisecond))
+}
+
+// onShutdown runs while Windows waits for us, so it has a strict time limit.
+func (a *app) onShutdown() {
+	a.shutdown.Store(true)
+	log.Print("Windows is shutting down, restarting or signing out")
+	done := make(chan struct{})
+	go func() {
+		a.autoSave("final")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		log.Print("final snapshot took too long; keeping the previous one")
+	}
+}
+
+func (a *app) capture() core.Snapshot {
+	list := win.OpenWindows()
+	if list == nil {
+		list = []core.Window{}
+	}
+	return core.Snapshot{Version: core.SnapshotVersion, SavedAt: time.Now(), Session: a.session, Windows: list}
+}
+
+func (a *app) restore(point core.Snapshot) []restore.Result {
+	r := restore.Runner{Open: win.OpenWindows, Launch: win.Launch, Timeout: 60 * time.Second, Poll: 500 * time.Millisecond}
+	res := r.Run(point.Windows)
+	log.Printf("restore finished: %s\n%s", restore.Summary(res), restore.Report(res))
+	return res
+}
+
+// tryBusy explains itself if something else is in progress.
+func (a *app) tryBusy() bool {
+	if a.busy.TryLock() {
+		return true
+	}
+	a.tray.Notify("Afterboot is busy", "It's still restoring or saving. Try again in a moment.")
+	return false
+}
+
+func (a *app) onSave() {
+	if !a.tryBusy() {
+		return
+	}
+	defer a.busy.Unlock()
+	snap := a.capture()
+	if err := a.store.SaveRestorePoint(snap); err != nil {
+		log.Print(err)
+		a.tell("Couldn't save the snapshot", err.Error())
+		return
+	}
+	log.Printf("saved by hand: %d windows", len(snap.Windows))
+	a.tell("Snapshot saved", fmt.Sprintf("Windows remembered: %d. Restore now will reopen them.", len(snap.Windows)))
+}
+
+func (a *app) onRestore() {
+	if a.waiting.Load() {
+		select {
+		case a.restoreNow <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if !a.tryBusy() {
+		return
+	}
+	defer a.busy.Unlock()
+	point, err := a.store.LoadRestorePoint()
+	if errors.Is(err, os.ErrNotExist) {
+		a.tell("Nothing to restore yet", "Choose Save snapshot now first.")
+		return
+	} else if err != nil {
+		log.Print(err)
+		a.tell("Couldn't restore", err.Error())
+		return
+	}
+	a.showResult(a.restore(point))
+}
+
+func (a *app) onPause() {
+	a.mu.Lock()
+	a.settings.Paused = !a.settings.Paused
+	set := a.settings
+	a.mu.Unlock()
+	a.tray.SetTip(tip(set.Paused))
+	log.Printf("paused: %v", set.Paused)
+	if err := a.store.SaveSettings(set); err != nil {
+		log.Print(err)
+		a.tell("Couldn't save that setting", err.Error())
+	}
+	if !set.Paused {
+		go a.autoSave("automatic")
+	}
+}
+
+func (a *app) onAutoStart() {
+	if err := win.SetAutoStart(!win.AutoStartEnabled()); err != nil {
+		log.Print(err)
+		a.tell("Couldn't change start at sign-in", err.Error())
+	}
+}
+
+func (a *app) showResult(res []restore.Result) {
+	a.setReport(restore.Report(res))
+	a.tray.Notify("Restore finished", restore.Summary(res))
+}
+
+// tell shows a notification and uses the same text if it is clicked.
+func (a *app) tell(title, text string) {
+	a.setReport(title + "\n" + text)
+	a.tray.Notify(title, text)
+}
+
+func (a *app) setReport(s string) {
+	a.mu.Lock()
+	a.report = s
+	a.mu.Unlock()
+}
+
+func (a *app) showReport() {
+	a.mu.Lock()
+	s := a.report
+	a.mu.Unlock()
+	if s != "" {
+		messageBox(s)
+	}
+}

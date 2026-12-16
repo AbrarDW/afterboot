@@ -12,8 +12,11 @@ import (
 )
 
 var (
-	user32  = windows.NewLazySystemDLL("user32.dll")
-	shell32 = windows.NewLazySystemDLL("shell32.dll")
+	user32   = windows.NewLazySystemDLL("user32.dll")
+	shell32  = windows.NewLazySystemDLL("shell32.dll")
+	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+
+	pShutdownParams = kernel32.NewProc("SetProcessShutdownParameters")
 
 	pRegisterClass   = user32.NewProc("RegisterClassExW")
 	pRegisterMessage = user32.NewProc("RegisterWindowMessageW")
@@ -39,6 +42,9 @@ const (
 
 	wmDestroy      = 0x02
 	wmClose        = 0x10
+	wmQueryEnd     = 0x11
+	wmEnd          = 0x16
+	endCloseApp    = 0x1 // an installer wants this app closed; nobody is signing out
 	wmCommand      = 0x111
 	wmLButtonUp    = 0x202
 	wmRButtonUp    = 0x205
@@ -52,8 +58,9 @@ const (
 )
 
 type Item struct {
-	Label string // empty for a separator line
-	Run   func()
+	Label   string // empty for a separator line
+	Run     func()
+	Checked func() bool // optional tick mark
 }
 
 type notifyData struct {
@@ -75,6 +82,11 @@ type Tray struct {
 	Tip            string
 	Items          []Item
 	OnBalloonClick func()
+	// OnShutdown runs when Windows is about to restart, shut down or sign out,
+	// while other apps are still open. It must return quickly.
+	OnShutdown func()
+	// OnShutdownCancelled runs if that didn't happen after all.
+	OnShutdownCancelled func()
 
 	hwnd           uintptr
 	taskbarCreated uintptr
@@ -109,6 +121,8 @@ func (t *Tray) Run(ready func()) error {
 		return fmt.Errorf("create window: %w", err)
 	}
 	t.hwnd = h
+	// Be told about a shutdown before ordinary apps are, so they're still open.
+	pShutdownParams.Call(0x3FF, 0)
 	// If the taskbar isn't ready yet, TaskbarCreated adds the icon later.
 	t.addIcon()
 	if ready != nil {
@@ -135,6 +149,14 @@ func (t *Tray) Notify(title, text string) {
 	d := t.data(nifInfo)
 	copyText(d.infoTitle[:], title)
 	copyText(d.info[:], text)
+	pNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&d)))
+}
+
+// SetTip changes the hover text. Call it from a menu action.
+func (t *Tray) SetTip(tip string) {
+	t.Tip = tip
+	d := t.data(nifTip)
+	copyText(d.tip[:], tip)
 	pNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&d)))
 }
 
@@ -176,6 +198,19 @@ func (t *Tray) handle(hwnd, msg, wp, lp uintptr) uintptr {
 			t.Items[i].Run()
 		}
 		return 0
+	case wmQueryEnd:
+		if lp&endCloseApp == 0 && t.OnShutdown != nil {
+			t.OnShutdown()
+		}
+		return 1 // never block a shutdown
+	case wmEnd:
+		switch {
+		case wp == 0 && lp&endCloseApp == 0 && t.OnShutdownCancelled != nil:
+			t.OnShutdownCancelled()
+		case wp != 0 && lp&endCloseApp != 0:
+			pDestroyWindow.Call(hwnd)
+		}
+		return 0
 	case wmClose:
 		pDestroyWindow.Call(hwnd)
 		return 0
@@ -205,7 +240,11 @@ func (t *Tray) showMenu() {
 			continue
 		}
 		label, _ := windows.UTF16PtrFromString(item.Label)
-		pAppendMenu.Call(menu, 0, uintptr(firstCommand+i), uintptr(unsafe.Pointer(label)))
+		var flags uintptr
+		if item.Checked != nil && item.Checked() {
+			flags = 0x8 // MF_CHECKED
+		}
+		pAppendMenu.Call(menu, flags, uintptr(firstCommand+i), uintptr(unsafe.Pointer(label)))
 	}
 	var pt struct{ x, y int32 }
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))

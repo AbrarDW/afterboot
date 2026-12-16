@@ -1,49 +1,36 @@
-// Afterboot remembers your open apps and reopens them.
+// Afterboot remembers your open apps and reopens them after you sign in.
 package main
 
 import (
 	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
+	"strings"
 
 	"golang.org/x/sys/windows"
 
-	"afterboot/internal/core"
-	"afterboot/internal/restore"
 	"afterboot/internal/storage"
-	"afterboot/internal/tray"
 	"afterboot/internal/win"
 )
 
-type app struct {
-	store storage.Store
-	tray  *tray.Tray
-	busy  sync.Mutex // held during a save or restore
-
-	reportMu sync.Mutex
-	report   string
-}
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64
 
 func main() {
-	dir := flag.String("data", "", "folder for Afterboot's files")
-	save := flag.Bool("save", false, "save a snapshot and exit")
-	doRestore := flag.Bool("restore", false, "restore the snapshot and exit")
+	dir := flag.String("data", "", "use this folder for Afterboot's files (for testing)")
+	autostart := flag.Bool("autostart", false, "started by Windows at sign-in")
 	flag.Parse()
-	if err := run(*dir, *save, *doRestore); err != nil {
+	if err := run(*dir, *autostart); err != nil {
 		log.Print(err)
-		fmt.Fprintln(os.Stderr, err)
 		messageBox(err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(dir string, save, doRestore bool) error {
-	if dir == "" {
+func run(dir string, autostart bool) error {
+	testing := dir != ""
+	if !testing {
 		d, err := storage.DefaultDir()
 		if err != nil {
 			return err
@@ -53,34 +40,15 @@ func run(dir string, save, doRestore bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "afterboot.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+
+	mutexName := `Local\AfterbootTray`
+	if testing {
+		mutexName += "-" + strings.ToLower(strings.NewReplacer(`\`, "/").Replace(dir))
+	}
+	name, err := windows.UTF16PtrFromString(mutexName)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	log.SetOutput(f)
-
-	a := &app{store: storage.Store{Dir: dir}}
-	if save || doRestore {
-		if save {
-			n, err := a.save()
-			if err != nil {
-				return err
-			}
-			fmt.Printf("saved %d windows\n", n)
-		}
-		if doRestore {
-			res, err := a.restore()
-			if err != nil {
-				return err
-			}
-			fmt.Println(restore.Summary(res))
-			fmt.Print(restore.Report(res))
-		}
-		return nil
-	}
-
-	name, _ := windows.UTF16PtrFromString(`Local\AfterbootTray`)
 	mutex, err := windows.CreateMutex(nil, false, name)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return errors.New("Afterboot is already running. Look for its icon near the clock.")
@@ -89,90 +57,29 @@ func run(dir string, save, doRestore bool) error {
 	}
 	defer windows.CloseHandle(mutex)
 
-	a.tray = &tray.Tray{Tip: "Afterboot", OnBalloonClick: func() { go a.showReport() }}
-	a.tray.Items = []tray.Item{
-		{Label: "Restore now", Run: func() { go a.onRestore() }},
-		{Label: "Save snapshot now", Run: func() { go a.onSave() }},
-		{},
-		{Label: "Quit", Run: a.tray.Quit},
-	}
-	return a.tray.Run(nil)
-}
-
-func (a *app) save() (int, error) {
-	list := win.OpenWindows()
-	if list == nil {
-		list = []core.Window{}
-	}
-	err := a.store.SaveSnapshot(core.Snapshot{Version: core.SnapshotVersion, SavedAt: time.Now(), Windows: list})
-	return len(list), err
-}
-
-func (a *app) restore() ([]restore.Result, error) {
-	snap, err := a.store.LoadSnapshot()
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("There is no snapshot yet. Choose Save snapshot now first.")
-	} else if err != nil {
-		return nil, err
-	}
-	r := restore.Runner{Open: win.OpenWindows, Launch: win.Launch, Timeout: 60 * time.Second, Poll: 500 * time.Millisecond}
-	res := r.Run(snap.Windows)
-	log.Printf("restore finished: %s\n%s", restore.Summary(res), restore.Report(res))
-	return res, nil
-}
-
-func (a *app) onSave() {
-	if !a.busy.TryLock() {
-		a.tell("Still working on the last request.", "")
-		return
-	}
-	defer a.busy.Unlock()
-	n, err := a.save()
+	f, err := openLog(filepath.Join(dir, "afterboot.log"))
 	if err != nil {
-		log.Print(err)
-		a.tell("Couldn't save the snapshot", err.Error())
-		return
+		return err
 	}
-	log.Printf("saved %d windows", n)
-	a.tell("Snapshot saved", fmt.Sprintf("%d windows remembered.", n))
+	defer f.Close()
+	log.SetOutput(f)
+
+	a := newApp(storage.Store{Dir: dir}, win.CurrentSession())
+	firstRun := a.loadSettings()
+	if firstRun && !testing {
+		if err := win.SetAutoStart(true); err != nil {
+			log.Printf("couldn't turn on start at sign-in: %v", err)
+		}
+	}
+	return a.run(autostart)
 }
 
-func (a *app) onRestore() {
-	if !a.busy.TryLock() {
-		a.tell("Still working on the last request.", "")
-		return
+// openLog keeps earlier sign-ins in the log, which is where shutdown problems show up.
+func openLog(path string) (*os.File, error) {
+	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
+		os.Rename(path, path+".old")
 	}
-	defer a.busy.Unlock()
-	res, err := a.restore()
-	if err != nil {
-		log.Print(err)
-		a.tell("Couldn't restore", err.Error())
-		return
-	}
-	a.setReport(restore.Report(res))
-	a.tray.Notify("Restore finished", restore.Summary(res))
-}
-
-// tell shows a notification and uses the same text if it is clicked.
-func (a *app) tell(title, text string) {
-	a.setReport(title + "\n" + text)
-	if text == "" {
-		title, text = "Afterboot", title
-	}
-	a.tray.Notify(title, text)
-}
-
-func (a *app) setReport(s string) {
-	a.reportMu.Lock()
-	a.report = s
-	a.reportMu.Unlock()
-}
-
-func (a *app) showReport() {
-	a.reportMu.Lock()
-	s := a.report
-	a.reportMu.Unlock()
-	messageBox(s)
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
 func messageBox(text string) {

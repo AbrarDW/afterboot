@@ -69,13 +69,21 @@ func OpenWindows() []core.Window {
 	cache := map[uint32]process{}
 	var out []core.Window
 	for _, hwnd := range topLevel() {
-		class := readText(pGetClass, hwnd)
-		title := readText(pGetText, hwnd)
-		if title == "" || !isAppWindow(hwnd, class) {
-			continue
-		}
+		// Skip our own windows before reading any title. Reading one waits for
+		// its thread, which during shutdown is waiting for us.
 		var pid uint32
 		windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid)
+		if pid == windows.GetCurrentProcessId() {
+			continue
+		}
+		class := readText(pGetClass, hwnd)
+		if !isAppWindow(hwnd, class) {
+			continue
+		}
+		title := readText(pGetText, hwnd)
+		if title == "" {
+			continue
+		}
 		p, ok := cache[pid]
 		if !ok {
 			p = readProcess(pid)

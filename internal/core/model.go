@@ -27,11 +27,16 @@ type Window struct {
 	Elevated bool   `json:"elevated,omitempty"`
 }
 
-const SnapshotVersion = 1
+const SnapshotVersion = 2
+
+// Session identifies one Windows sign-in by the moment it happened, in
+// nanoseconds since 1970. Zero means unknown.
+type Session int64
 
 type Snapshot struct {
 	Version int       `json:"version"`
 	SavedAt time.Time `json:"savedAt"`
+	Session Session   `json:"session"`
 	Windows []Window  `json:"windows"`
 }
 
