@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 
 	"afterboot/internal/core"
@@ -59,7 +60,7 @@ func TestDamagedFiles(t *testing.T) {
 	if _, err := s.LoadRestorePoint(); err == nil {
 		t.Error("damaged restore point accepted")
 	}
-	if set, err := s.LoadSettings(); err == nil || set != core.DefaultSettings() {
+	if set, err := s.LoadSettings(); err == nil || !reflect.DeepEqual(set, core.DefaultSettings()) {
 		t.Errorf("settings: %+v, %v", set, err)
 	}
 	if s.Handled() != 0 {
@@ -69,14 +70,14 @@ func TestDamagedFiles(t *testing.T) {
 
 func TestSettingsAndState(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
-	if set, err := s.LoadSettings(); !errors.Is(err, os.ErrNotExist) || set != core.DefaultSettings() {
+	if set, err := s.LoadSettings(); !errors.Is(err, os.ErrNotExist) || !reflect.DeepEqual(set, core.DefaultSettings()) {
 		t.Fatalf("first run: %+v, %v", set, err)
 	}
 	// A partial file keeps the defaults for everything else.
 	os.WriteFile(s.path(settingsFile), []byte(`{"showCountdown":false}`), 0o600)
 	want := core.DefaultSettings()
 	want.ShowCountdown = false
-	if set, err := s.LoadSettings(); err != nil || set != want {
+	if set, err := s.LoadSettings(); err != nil || !reflect.DeepEqual(set, want) {
 		t.Fatalf("partial: %+v, %v", set, err)
 	}
 	s.SetHandled(42)

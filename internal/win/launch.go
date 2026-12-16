@@ -27,6 +27,32 @@ func Launch(s core.Step) error {
 	return openProgram(s.Window.Exe, s.Args)
 }
 
+// LaunchAsAdmin opens an app that was running as administrator. Windows asks the
+// user to approve it, so only call this when they clicked to open it.
+func LaunchAsAdmin(s core.Step) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED) == nil {
+		defer windows.CoUninitialize()
+	}
+	target, args, dir := s.Window.Exe, s.Args, filepath.Dir(s.Window.Exe)
+	if s.Window.Kind == core.KindPackaged {
+		target, args, dir = `shell:AppsFolder\`+s.Window.AppID, "", ""
+	}
+	var ptrs [4]*uint16
+	for i, text := range []string{"runas", target, args, dir} {
+		if text == "" {
+			continue
+		}
+		p, err := windows.UTF16PtrFromString(text)
+		if err != nil {
+			return err
+		}
+		ptrs[i] = p
+	}
+	return windows.ShellExecute(0, ptrs[0], ptrs[1], ptrs[2], ptrs[3], windows.SW_SHOWNORMAL)
+}
+
 func openProgram(exe, args string) error {
 	if _, err := os.Stat(exe); errors.Is(err, os.ErrNotExist) {
 		return errors.New("the program is no longer at " + exe)

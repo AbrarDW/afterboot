@@ -9,6 +9,7 @@ const (
 	ActionAlreadyOpen Action = "already open"
 	ActionAdmin       Action = "needs administrator"
 	ActionSkip        Action = "skipped"
+	ActionLeave       Action = "left to open by itself"
 )
 
 type Step struct {
@@ -56,7 +57,7 @@ func Expand(windows []Window) []Window {
 }
 
 // Plan decides what to do for each saved window, given what is open now.
-func Plan(saved, open []Window) []Step {
+func Plan(saved, open []Window, rules Rules) []Step {
 	isOpen := map[string]bool{}
 	for _, w := range Expand(open) {
 		isOpen[Key(w)] = true
@@ -64,10 +65,11 @@ func Plan(saved, open []Window) []Step {
 	seen := map[string]bool{}
 	var steps []Step
 	for _, w := range Expand(saved) {
-		if Excluded(w) {
+		rule := rules.For(w)
+		if Excluded(w) || rule == RuleNever {
 			continue
 		}
-		s := decide(w, isOpen[Key(w)])
+		s := decide(w, isOpen[Key(w)], rule)
 		key := Key(w) + "|" + string(s.Action) + "|" + s.Args
 		if seen[key] {
 			continue
@@ -78,31 +80,51 @@ func Plan(saved, open []Window) []Step {
 	return steps
 }
 
-func decide(w Window, open bool) Step {
-	s := Step{Window: w}
+func decide(w Window, open bool, rule Rule) Step {
+	s := Step{Window: w, Args: launchArgs(w, rule)}
 	switch {
 	case open:
 		s.Action = ActionAlreadyOpen
+	case rule == RuleReposition:
+		s.Action = ActionLeave
 	case w.Elevated:
 		s.Action = ActionAdmin
-		s.Reason = "was running as administrator; open it yourself"
+		s.Reason = "it was running as administrator"
 	case w.Kind == KindExplorer && len(w.Folders) == 0:
 		s.Action = ActionSkip
 		s.Reason = "its folder couldn't be read when it was saved"
-	case w.Kind == KindExplorer, w.Kind == KindPackaged:
-		s.Action = ActionLaunch
-	case IsShell(w.Exe):
-		// Arguments are dropped: replaying them could run a command again.
-		s.Action = ActionLaunch
-	case w.Kind == KindConsole:
-		s.Action = ActionSkip
+	case w.Kind == KindConsole && !IsShell(w.Exe) && rule != RuleLaunch:
+		s.Action, s.Args = ActionSkip, ""
 		s.Reason = "command-line program; running it again could repeat its work"
-	case selfRestoring[ExeName(w.Exe)]:
-		// Started once, without old links, so it brings back its own windows.
-		s.Action = ActionLaunch
 	default:
 		s.Action = ActionLaunch
-		s.Args = w.Args
 	}
 	return s
+}
+
+func launchArgs(w Window, rule Rule) string {
+	switch {
+	case rule == RuleLaunch:
+		return w.Args
+	case IsShell(w.Exe):
+		return "" // replaying arguments could run a command again
+	case selfRestoring[ExeName(w.Exe)]:
+		return browserProfileArgs(w.Args)
+	}
+	return w.Args
+}
+
+// SavedCounts says how many windows each app had. Only windows of the same type
+// are counted together, so a main window and its toolbox don't look like two copies.
+// Apps that bring back their own windows are left out.
+func SavedCounts(saved []Window) map[string]int {
+	byType, out := map[string]int{}, map[string]int{}
+	for _, w := range saved {
+		if selfRestoring[ExeName(w.Exe)] && w.Kind == KindDesktop {
+			continue
+		}
+		byType[Key(w)+"|"+w.Class]++
+		out[Key(w)] = max(out[Key(w)], byType[Key(w)+"|"+w.Class])
+	}
+	return out
 }

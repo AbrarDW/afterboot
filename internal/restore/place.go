@@ -11,10 +11,10 @@ type placer struct {
 	place   func(handle uintptr, p core.Placement) error
 }
 
-func newPlacer(saved []core.Window, place func(uintptr, core.Placement) error) *placer {
+func newPlacer(saved []core.Window, rules core.Rules, place func(uintptr, core.Placement) error) *placer {
 	p := &placer{place: place}
 	for _, w := range saved {
-		if w.Placement != nil && !w.Elevated && !core.Excluded(w) {
+		if w.Placement != nil && !w.Elevated && !core.Excluded(w) && rules.For(w) != core.RuleNever {
 			p.saved = append(p.saved, w)
 		}
 	}

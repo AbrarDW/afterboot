@@ -2,9 +2,7 @@
 package dialog
 
 import (
-	"encoding/binary"
 	"fmt"
-	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -13,11 +11,9 @@ import (
 )
 
 var (
-	comctl32    = windows.NewLazySystemDLL("comctl32.dll")
-	user32      = windows.NewLazySystemDLL("user32.dll")
-	pTaskDialog = comctl32.NewProc("TaskDialogIndirect")
-	pSend       = user32.NewProc("SendMessageW")
-	pSetPos     = user32.NewProc("SetWindowPos")
+	user32  = windows.NewLazySystemDLL("user32.dll")
+	pSend   = user32.NewProc("SendMessageW")
+	pSetPos = user32.NewProc("SetWindowPos")
 )
 
 const (
@@ -37,9 +33,10 @@ const (
 	tdeHeading     = 3
 )
 
-// Only one countdown can be open at a time.
+// mu allows one dialog at a time and guards the state its callback uses.
+var mu sync.Mutex
+
 var (
-	mu      sync.Mutex
 	apps    int
 	total   int // milliseconds
 	shown   int // seconds currently displayed
@@ -82,43 +79,16 @@ func handle(hwnd, event, wp, lp, data uintptr) uintptr {
 func Countdown(appCount, seconds int) (restore bool, err error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if err := pTaskDialog.Find(); err != nil {
-		return false, err // the .exe was built without its manifest
-	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	apps, total, shown = appCount, seconds*1000, seconds
 
-	var keep []*uint16
-	str := func(s string) uint64 {
-		p, _ := windows.UTF16PtrFromString(s)
-		keep = append(keep, p)
-		return uint64(uintptr(unsafe.Pointer(p)))
-	}
-	le := binary.LittleEndian
-	button := make([]byte, 12) // TASKDIALOG_BUTTON, packed
-	le.PutUint32(button[0:], restoreButton)
-	le.PutUint64(button[4:], str("Restore now"))
-
-	// TASKDIALOGCONFIG has no padding, which a Go struct can't express.
-	cfg := make([]byte, 160)
-	le.PutUint32(cfg[0:], uint32(len(cfg)))
-	le.PutUint32(cfg[20:], tdfAllowCancel|tdfProgressBar|tdfCallbackTimer)
-	le.PutUint32(cfg[24:], tdcbfCancel)
-	le.PutUint64(cfg[28:], str("Afterboot"))
-	le.PutUint64(cfg[44:], str(heading(appCount, seconds)))
-	le.PutUint64(cfg[52:], str("These apps were open when you last signed out."))
-	le.PutUint32(cfg[60:], 1)
-	le.PutUint64(cfg[64:], uint64(uintptr(unsafe.Pointer(&button[0]))))
-	le.PutUint32(cfg[72:], restoreButton)
-	le.PutUint64(cfg[140:], uint64(onEvent))
-
-	var pressed int32
-	hr, _, _ := pTaskDialog.Call(uintptr(unsafe.Pointer(&cfg[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
-	runtime.KeepAlive(keep)
-	runtime.KeepAlive(button)
-	if int32(hr) < 0 {
-		return false, fmt.Errorf("countdown window failed: 0x%08x", uint32(hr))
-	}
-	return pressed == restoreButton, nil
+	pressed, err := show(options{
+		heading: heading(appCount, seconds),
+		text:    "These apps were open when you last signed out.",
+		flags:   tdfAllowCancel | tdfProgressBar | tdfCallbackTimer,
+		common:  tdcbfCancel,
+		buttons: []button{{restoreButton, "Restore now"}},
+		initial: restoreButton,
+		onEvent: onEvent,
+	})
+	return pressed == restoreButton, err
 }

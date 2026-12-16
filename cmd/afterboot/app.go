@@ -33,6 +33,7 @@ type app struct {
 	mu       sync.Mutex // guards the fields below
 	settings core.Settings
 	report   string
+	admin    []core.Step // apps the report offers to open as administrator
 }
 
 func newApp(store storage.Store, session core.Session) *app {
@@ -124,9 +125,15 @@ func (a *app) restoreAfterSignIn(autostart bool) {
 	}
 	asked := false
 	if autostart {
+		delay := time.Duration(set.BootDelaySeconds) * time.Second
+		if win.WindowsRestartsApps() {
+			// Let Windows reopen its share first, so nothing opens twice.
+			log.Print("Windows is set to restart apps; waiting longer for them")
+			delay += 15 * time.Second
+		}
 		a.waiting.Store(true)
 		select {
-		case <-time.After(time.Duration(set.BootDelaySeconds) * time.Second):
+		case <-time.After(delay):
 		case <-a.restoreNow:
 			asked = true
 		}
@@ -137,7 +144,7 @@ func (a *app) restoreAfterSignIn(autostart bool) {
 		return
 	}
 	launches := 0
-	for _, s := range core.Plan(point.Windows, win.OpenWindows()) {
+	for _, s := range core.Plan(point.Windows, win.OpenWindows(), set.Apps) {
 		if s.Action == core.ActionLaunch {
 			launches++
 		}
@@ -207,6 +214,7 @@ func (a *app) capture() core.Snapshot {
 func (a *app) restore(point core.Snapshot) []restore.Result {
 	r := restore.Runner{
 		Open:   win.OpenWindows,
+		Rules:  a.currentSettings().Apps,
 		Launch: win.Launch,
 		Place: func(handle uintptr, p core.Placement) error {
 			err := win.Place(handle, p)
@@ -216,7 +224,7 @@ func (a *app) restore(point core.Snapshot) []restore.Result {
 			return err
 		},
 		Timeout: 60 * time.Second, Poll: 250 * time.Millisecond,
-		Loose: 3 * time.Second, Settle: 15 * time.Second, Recheck: 1500 * time.Millisecond,
+		Loose: 3 * time.Second, Settle: 15 * time.Second, Extra: 6 * time.Second, Recheck: 1500 * time.Millisecond,
 	}
 	res := r.Run(point.Windows)
 	log.Printf("restore finished: %s\n%s", restore.Summary(res), restore.Report(res))
@@ -295,27 +303,48 @@ func (a *app) onAutoStart() {
 }
 
 func (a *app) showResult(res []restore.Result) {
-	a.setReport(restore.Report(res))
+	var admin []core.Step
+	for _, r := range res {
+		if r.Admin != nil {
+			admin = append(admin, *r.Admin)
+		}
+	}
+	a.setReport(restore.Report(res), admin)
 	a.tray.Notify("Restore finished", restore.Summary(res))
 }
 
 // tell shows a notification and uses the same text if it is clicked.
 func (a *app) tell(title, text string) {
-	a.setReport(title + "\n" + text)
+	a.setReport(title+"\n"+text, nil)
 	a.tray.Notify(title, text)
 }
 
-func (a *app) setReport(s string) {
+func (a *app) setReport(s string, admin []core.Step) {
 	a.mu.Lock()
-	a.report = s
+	a.report, a.admin = s, admin
 	a.mu.Unlock()
 }
 
 func (a *app) showReport() {
 	a.mu.Lock()
-	s := a.report
+	s, admin := a.report, a.admin
 	a.mu.Unlock()
-	if s != "" {
+	if s == "" {
+		return
+	}
+	var labels []string
+	for _, step := range admin {
+		labels = append(labels, "Open "+step.Window.Name()+" as administrator")
+	}
+	err := dialog.Report(s, labels, func(i int) bool {
+		err := win.LaunchAsAdmin(admin[i])
+		if err != nil {
+			log.Printf("couldn't open %s as administrator: %v", admin[i].Window.Name(), err)
+		}
+		return err == nil
+	})
+	if err != nil {
+		log.Print(err)
 		messageBox(s)
 	}
 }

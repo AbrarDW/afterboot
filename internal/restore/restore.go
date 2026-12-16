@@ -14,10 +14,12 @@ type Result struct {
 	Status string
 	Detail string
 	OK     bool
+	Admin  *core.Step // set if the user can open it as administrator
 }
 
 type Runner struct {
 	Open    func() []core.Window
+	Rules   core.Rules
 	Launch  func(core.Step) error
 	Place   func(handle uintptr, p core.Placement) error
 	Timeout time.Duration // how long to wait for apps to appear
@@ -25,7 +27,9 @@ type Runner struct {
 	// Once every app has appeared, Loose is how long to hold out for windows of
 	// exactly the saved type, and Settle how long to wait for the rest.
 	Loose, Settle time.Duration
-	Recheck       time.Duration // pause before correcting windows that moved themselves
+	// Extra is how long another launch of the same app gets to show another window.
+	Extra   time.Duration
+	Recheck time.Duration // pause before correcting windows that moved themselves
 }
 
 func (r Runner) open() []core.Window { return core.Expand(r.Open()) }
@@ -33,14 +37,17 @@ func (r Runner) open() []core.Window { return core.Expand(r.Open()) }
 func (r Runner) Run(saved []core.Window) []Result {
 	saved = core.Expand(saved)
 	open := r.open()
-	steps := core.Plan(saved, open)
-	placer := newPlacer(saved, r.Place)
+	steps := core.Plan(saved, open, r.Rules)
+	placer := newPlacer(saved, r.Rules, r.Place)
 	placer.pass(open, true)
 	launched := map[string]bool{}
 	results := make([]Result, len(steps))
 	waiting := map[int]bool{}
 	for i, s := range steps {
-		results[i] = Result{Name: s.Window.Name(), Status: string(s.Action), Detail: s.Reason, OK: s.Action == core.ActionAlreadyOpen}
+		results[i] = Result{Name: s.Window.Name(), Status: string(s.Action), Detail: s.Reason, OK: s.Action == core.ActionAlreadyOpen || s.Action == core.ActionLeave}
+		if s.Action == core.ActionAdmin {
+			results[i].Admin = &steps[i]
+		}
 		if s.Action != core.ActionLaunch {
 			continue
 		}
@@ -82,10 +89,48 @@ func (r Runner) Run(saved []core.Window) []Result {
 			break
 		}
 	}
+	r.openMore(saved, steps, launched, placer)
 	time.Sleep(r.Recheck)
 	placer.pass(r.open(), false)
 	placer.again()
 	return results
+}
+
+// openMore launches an app again if it had more windows than came back. It stops
+// as soon as a launch brings no new window, since not every app works that way.
+func (r Runner) openMore(saved []core.Window, steps []core.Step, launched map[string]bool, placer *placer) {
+	const most = 10 // per app
+	wanted := core.SavedCounts(saved)
+	count := func(key string) int {
+		open, n := r.open(), 0
+		for _, w := range open {
+			if core.Key(w) == key {
+				n++
+			}
+		}
+		placer.pass(open, false)
+		return n
+	}
+	done := map[string]bool{}
+	for _, s := range steps {
+		key := core.Key(s.Window)
+		if s.Action != core.ActionLaunch || !launched[key] || done[key] {
+			continue
+		}
+		done[key] = true
+		for have := count(key); have < min(wanted[key], most); {
+			if r.Launch(s) != nil {
+				break
+			}
+			before := have
+			for start := time.Now(); have <= before && time.Since(start) < r.Extra; have = count(key) {
+				time.Sleep(r.Poll)
+			}
+			if have <= before {
+				break
+			}
+		}
+	}
 }
 
 // Summary is one line for the notification.
@@ -95,9 +140,9 @@ func Summary(results []Result) string {
 		switch {
 		case r.Status == "reopened":
 			reopened++
-		case r.OK:
+		case r.Status == string(core.ActionAlreadyOpen):
 			already++
-		default:
+		case !r.OK:
 			attention++
 		}
 	}

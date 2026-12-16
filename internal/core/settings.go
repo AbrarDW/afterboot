@@ -3,12 +3,13 @@ package core
 import "time"
 
 type Settings struct {
-	SnapshotMinutes  int  `json:"snapshotMinutes"`
-	BootDelaySeconds int  `json:"bootDelaySeconds"`
-	ShowCountdown    bool `json:"showCountdown"`
-	CountdownSeconds int  `json:"countdownSeconds"`
-	MaxAgeHours      int  `json:"maxAgeHours"` // 0 means no limit
-	Paused           bool `json:"paused"`
+	SnapshotMinutes  int   `json:"snapshotMinutes"`
+	BootDelaySeconds int   `json:"bootDelaySeconds"`
+	ShowCountdown    bool  `json:"showCountdown"`
+	CountdownSeconds int   `json:"countdownSeconds"`
+	MaxAgeHours      int   `json:"maxAgeHours"` // 0 means no limit
+	Paused           bool  `json:"paused"`
+	Apps             Rules `json:"apps,omitempty"`
 }
 
 func DefaultSettings() Settings {

@@ -37,7 +37,7 @@ func TestPlan(t *testing.T) {
 		{Exe: `C:\vlc.exe`, Kind: KindDesktop, Args: "a.mp4"},
 		{Exe: `C:\vlc.exe`, Kind: KindDesktop, Args: "a.mp4"}, // second window, same command
 		{Exe: `C:\vlc.exe`, Kind: KindDesktop, Args: "b.mp4"},
-		{Exe: `C:\chrome.exe`, Kind: KindDesktop, Args: "https://old.example"},
+		{Exe: `C:\chrome.exe`, Kind: KindDesktop, Args: `--profile-directory="Profile 2" https://old.example`},
 		{Exe: `C:\open.exe`, Kind: KindDesktop},
 		{Exe: `C:\admin.exe`, Kind: KindDesktop, Elevated: true},
 		{Exe: `C:\cmd.exe`, Kind: KindConsole, Args: "/c deploy.bat"},
@@ -58,7 +58,7 @@ func TestPlan(t *testing.T) {
 	}{
 		{ActionLaunch, "vlc", "a.mp4"},
 		{ActionLaunch, "vlc", "b.mp4"},
-		{ActionLaunch, "chrome", ""},
+		{ActionLaunch, "chrome", `--profile-directory="Profile 2"`},
 		{ActionAlreadyOpen, "open", ""},
 		{ActionAdmin, "admin", ""},
 		{ActionLaunch, "cmd", ""},
@@ -68,7 +68,7 @@ func TestPlan(t *testing.T) {
 		{ActionSkip, "File Explorer", ""},
 		{ActionLaunch, "Calculator", ""},
 	}
-	got := Plan(saved, open)
+	got := Plan(saved, open, nil)
 	if len(got) != len(want) {
 		t.Fatalf("got %d steps, want %d: %+v", len(got), len(want), got)
 	}
@@ -89,5 +89,41 @@ func TestStoreAppName(t *testing.T) {
 		if got := storeAppName(id); got != want {
 			t.Errorf("%s: got %s", id, got)
 		}
+	}
+}
+
+func TestRules(t *testing.T) {
+	saved := []Window{
+		{Exe: `C:\a.exe`, Kind: KindDesktop},
+		{Exe: `C:\b.exe`, Kind: KindDesktop},
+		{Exe: `C:\python.exe`, Kind: KindConsole, Args: "server.py"},
+		{Kind: KindPackaged, AppID: "Microsoft.Paint_8wekyb3d8bbwe!App"},
+		{Exe: `C:\typo.exe`, Kind: KindDesktop},
+	}
+	got := Plan(saved, nil, Rules{"a.exe": RuleNever, "b.exe": RuleReposition, "python.exe": RuleLaunch, "microsoft.paint": RuleNever, "typo.exe": "nevr"})
+	want := []Action{ActionLeave, ActionLaunch, ActionLaunch}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i, a := range want {
+		if got[i].Action != a {
+			t.Errorf("step %d: got %s, want %s", i, got[i].Action, a)
+		}
+	}
+	if got[1].Args != "server.py" {
+		t.Errorf("an explicit launch rule should keep arguments, got %q", got[1].Args)
+	}
+}
+
+func TestSavedCounts(t *testing.T) {
+	got := SavedCounts([]Window{
+		{Exe: `C:\a.exe`, Kind: KindDesktop, Class: "Main"},
+		{Exe: `C:\A.exe`, Kind: KindDesktop, Class: "Main"},
+		{Exe: `C:\a.exe`, Kind: KindDesktop, Class: "Toolbox"},
+		{Exe: `C:\chrome.exe`, Kind: KindDesktop, Class: "Chrome"},
+		{Exe: `C:\chrome.exe`, Kind: KindDesktop, Class: "Chrome"},
+	})
+	if len(got) != 1 || got[`exe|c:\a.exe`] != 2 {
+		t.Errorf("got %v", got)
 	}
 }

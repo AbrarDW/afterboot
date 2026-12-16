@@ -13,6 +13,18 @@ const (
 	runValue    = "Afterboot"
 )
 
+// WindowsRestartsApps reports whether "Automatically save my restartable apps and
+// restart them when I sign back in" is on in Windows Settings.
+func WindowsRestartsApps() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows NT\CurrentVersion\Winlogon`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	on, _, err := k.GetIntegerValue("RestartApps")
+	return err == nil && on == 1
+}
+
 func autoStartCommand() (string, error) {
 	exe, err := os.Executable()
 	return `"` + exe + `" --autostart`, err

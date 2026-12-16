@@ -50,7 +50,7 @@ func TestPositionsAfterSplash(t *testing.T) {
 	polls := 0
 	placed := map[uintptr]int{}
 	r := Runner{
-		Timeout: time.Second, Poll: time.Millisecond, Loose: 20 * time.Millisecond, Settle: time.Second,
+		Timeout: time.Second, Poll: time.Millisecond, Extra: 5 * time.Millisecond, Loose: 20 * time.Millisecond, Settle: time.Second,
 		Open: func() []core.Window {
 			polls++
 			w := core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop}
@@ -73,5 +73,39 @@ func TestPositionsAfterSplash(t *testing.T) {
 	}
 	if placed[1] != 0 || placed[2] != 2 {
 		t.Errorf("want only the main window placed, then checked again: %v", placed)
+	}
+}
+
+func TestOpenMore(t *testing.T) {
+	for _, c := range []struct {
+		name                   string
+		perLaunch, most        int
+		saved, launches, opens int
+	}{
+		{"one window per launch", 1, 99, 3, 3, 3},
+		{"only ever one window", 1, 1, 3, 2, 1},
+		{"brings back its own windows", 3, 3, 3, 1, 3},
+	} {
+		launches, open := 0, 0
+		r := Runner{
+			Timeout: time.Second, Poll: time.Millisecond, Extra: 5 * time.Millisecond,
+			Open: func() []core.Window {
+				var out []core.Window
+				for i := range open {
+					out = append(out, core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop, Class: "Main", Handle: uintptr(i + 1)})
+				}
+				return out
+			},
+			Launch: func(core.Step) error { launches++; open = min(open+c.perLaunch, c.most); return nil },
+			Place:  func(uintptr, core.Placement) error { return nil },
+		}
+		var saved []core.Window
+		for range c.saved {
+			saved = append(saved, core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop, Class: "Main"})
+		}
+		r.Run(saved)
+		if launches != c.launches || open != c.opens {
+			t.Errorf("%s: %d launches and %d windows, want %d and %d", c.name, launches, open, c.launches, c.opens)
+		}
 	}
 }
