@@ -66,6 +66,7 @@ func OpenWindows() []core.Window {
 		defer windows.CoUninitialize()
 	}
 
+	monitors := listMonitors()
 	cache := map[uint32]process{}
 	var out []core.Window
 	for _, hwnd := range topLevel() {
@@ -107,6 +108,7 @@ func OpenWindows() []core.Window {
 		if (w.Exe == "" && w.AppID == "") || core.Excluded(w) {
 			continue
 		}
+		w.Handle, w.Placement = hwnd, readPlacement(hwnd, monitors)
 		out = append(out, w)
 	}
 	return out

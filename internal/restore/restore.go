@@ -19,12 +19,23 @@ type Result struct {
 type Runner struct {
 	Open    func() []core.Window
 	Launch  func(exe, args string) error
-	Timeout time.Duration // how long to wait for windows to appear
+	Place   func(handle uintptr, p core.Placement) error
+	Timeout time.Duration // how long to wait for apps to appear
 	Poll    time.Duration
+	// Once every app has appeared, Loose is how long to hold out for windows of
+	// exactly the saved type, and Settle how long to wait for the rest.
+	Loose, Settle time.Duration
+	Recheck       time.Duration // pause before correcting windows that moved themselves
 }
 
+func lower(exe string) string { return strings.ToLower(exe) }
+
 func (r Runner) Run(saved []core.Window) []Result {
-	steps := core.Plan(saved, r.Open())
+	open := r.Open()
+	steps := core.Plan(saved, open)
+	placer := newPlacer(saved, r.Place)
+	placer.pass(open, true)
+	launched := map[string]bool{}
 	results := make([]Result, len(steps))
 	waiting := map[int]bool{}
 	for i, s := range steps {
@@ -37,14 +48,17 @@ func (r Runner) Run(saved []core.Window) []Result {
 			continue
 		}
 		waiting[i] = true
+		launched[lower(s.Exe)] = true
 	}
 	for deadline := time.Now().Add(r.Timeout); len(waiting) > 0; {
-		open := map[string]bool{}
-		for _, w := range r.Open() {
-			open[strings.ToLower(w.Exe)] = true
+		open := r.Open()
+		placer.pass(open, true)
+		running := map[string]bool{}
+		for _, w := range open {
+			running[lower(w.Exe)] = true
 		}
 		for i := range waiting {
-			if open[strings.ToLower(steps[i].Exe)] {
+			if running[lower(steps[i].Exe)] {
 				results[i].Status, results[i].OK = "reopened", true
 				delete(waiting, i)
 			}
@@ -56,7 +70,20 @@ func (r Runner) Run(saved []core.Window) []Result {
 	}
 	for i := range waiting {
 		results[i].Status, results[i].Detail = "no window seen", "started, but no window appeared in time"
+		delete(launched, lower(steps[i].Exe))
 	}
+
+	// Later windows of the same apps, and main windows that follow a splash screen.
+	for start := time.Now(); ; time.Sleep(r.Poll) {
+		waited := time.Since(start)
+		placer.pass(r.Open(), waited < r.Loose)
+		if !placer.missing(launched) || waited >= r.Settle {
+			break
+		}
+	}
+	time.Sleep(r.Recheck)
+	placer.pass(r.Open(), false)
+	placer.again()
 	return results
 }
 

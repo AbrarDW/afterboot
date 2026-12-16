@@ -21,6 +21,7 @@ func TestRun(t *testing.T) {
 			}
 			return open
 		},
+		Place: func(uintptr, core.Placement) error { return nil },
 		Launch: func(exe, _ string) error {
 			if exe == `C:\gone.exe` {
 				return errors.New("gone")
@@ -39,5 +40,38 @@ func TestRun(t *testing.T) {
 	}
 	if rep := Report(res); strings.Index(rep, "gone") > strings.Index(rep, "slow") {
 		t.Errorf("problems should come first:\n%s", rep)
+	}
+}
+
+// A splash screen appears first, then the real window, which later moves itself.
+func TestPositionsAfterSplash(t *testing.T) {
+	saved := core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop, Class: "Main", Title: "doc",
+		Placement: &core.Placement{State: core.StateNormal, Rect: core.Rect{Left: 10, Right: 20}}}
+	polls := 0
+	placed := map[uintptr]int{}
+	r := Runner{
+		Timeout: time.Second, Poll: time.Millisecond, Loose: 20 * time.Millisecond, Settle: time.Second,
+		Open: func() []core.Window {
+			polls++
+			w := core.Window{Exe: `C:\a.exe`, Kind: core.KindDesktop}
+			switch {
+			case polls < 2:
+				return nil
+			case polls < 5:
+				w.Handle, w.Class = 1, "Splash"
+			default:
+				w.Handle, w.Class = 2, "Main"
+			}
+			return []core.Window{w}
+		},
+		Launch: func(string, string) error { return nil },
+		Place:  func(h uintptr, _ core.Placement) error { placed[h]++; return nil },
+	}
+	res := r.Run([]core.Window{saved})
+	if !res[0].OK {
+		t.Errorf("%+v", res)
+	}
+	if placed[1] != 0 || placed[2] != 2 {
+		t.Errorf("want only the main window placed, then checked again: %v", placed)
 	}
 }

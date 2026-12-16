@@ -205,7 +205,19 @@ func (a *app) capture() core.Snapshot {
 }
 
 func (a *app) restore(point core.Snapshot) []restore.Result {
-	r := restore.Runner{Open: win.OpenWindows, Launch: win.Launch, Timeout: 60 * time.Second, Poll: 500 * time.Millisecond}
+	r := restore.Runner{
+		Open:   win.OpenWindows,
+		Launch: win.Launch,
+		Place: func(handle uintptr, p core.Placement) error {
+			err := win.Place(handle, p)
+			if err != nil {
+				log.Printf("couldn't position a window: %v", err)
+			}
+			return err
+		},
+		Timeout: 60 * time.Second, Poll: 250 * time.Millisecond,
+		Loose: 3 * time.Second, Settle: 15 * time.Second, Recheck: 1500 * time.Millisecond,
+	}
 	res := r.Run(point.Windows)
 	log.Printf("restore finished: %s\n%s", restore.Summary(res), restore.Report(res))
 	return res

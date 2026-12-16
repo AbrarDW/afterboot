@@ -25,6 +25,9 @@ type Window struct {
 	Args     string `json:"args,omitempty"` // exactly as typed, without the program name
 	AppID    string `json:"appId,omitempty"`
 	Elevated bool   `json:"elevated,omitempty"`
+
+	Placement *Placement `json:"placement,omitempty"`
+	Handle    uintptr    `json:"-"` // only meaningful while the window is open
 }
 
 const SnapshotVersion = 2
