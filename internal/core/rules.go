@@ -1,6 +1,10 @@
 package core
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 func set(names ...string) map[string]bool {
 	m := map[string]bool{}
@@ -12,7 +16,7 @@ func set(names ...string) map[string]bool {
 
 var (
 	excluded = set(
-		"afterboot.exe", "taskmgr.exe", "msiexec.exe", "consent.exe",
+		"afterboot.exe", "afterboot-ui.exe", "taskmgr.exe", "msiexec.exe", "consent.exe",
 		"credentialuibroker.exe", "logonui.exe", "lockapp.exe", "werfault.exe",
 		"rundll32.exe", "dllhost.exe", "textinputhost.exe", "searchhost.exe",
 		"shellexperiencehost.exe", "startmenuexperiencehost.exe",
@@ -38,6 +42,9 @@ func Excluded(w Window) bool {
 	}
 	return strings.HasPrefix(stem, "unins0")
 }
+
+// AlwaysExcluded lists the programs that are never recorded, for display.
+func AlwaysExcluded() []string { return slices.Sorted(maps.Keys(excluded)) }
 
 // Rule is what the user chose for an app. Without one, Afterboot decides.
 type Rule string

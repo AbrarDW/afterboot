@@ -34,6 +34,7 @@ const (
 
 func (s Store) SaveCurrent(snap core.Snapshot) error      { return s.save(currentFile, snap) }
 func (s Store) SaveRestorePoint(snap core.Snapshot) error { return s.save(restorePointFile, snap) }
+func (s Store) LoadCurrent() (core.Snapshot, error)       { return s.loadSnapshot(currentFile) }
 func (s Store) LoadRestorePoint() (core.Snapshot, error)  { return s.loadSnapshot(restorePointFile) }
 
 // PromoteOldSession turns the current snapshot into the restore point if it was

@@ -2,9 +2,10 @@ package win
 
 import (
 	"errors"
-	"os"
 
 	"golang.org/x/sys/windows/registry"
+
+	"afterboot/internal/instance"
 )
 
 const (
@@ -26,7 +27,7 @@ func WindowsRestartsApps() bool {
 }
 
 func autoStartCommand() (string, error) {
-	exe, err := os.Executable()
+	exe, err := instance.Sibling(instance.TrayExe) // the settings window calls this too
 	return `"` + exe + `" --autostart`, err
 }
 

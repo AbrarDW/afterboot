@@ -7,10 +7,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
 
+	"afterboot/internal/instance"
 	"afterboot/internal/storage"
 	"afterboot/internal/win"
 )
@@ -29,7 +29,7 @@ func main() {
 }
 
 func run(dir string, autostart bool) error {
-	testing := dir != ""
+	testing, dataFlag := dir != "", dir
 	if !testing {
 		d, err := storage.DefaultDir()
 		if err != nil {
@@ -41,11 +41,8 @@ func run(dir string, autostart bool) error {
 		return err
 	}
 
-	mutexName := `Local\AfterbootTray`
-	if testing {
-		mutexName += "-" + strings.ToLower(strings.NewReplacer(`\`, "/").Replace(dir))
-	}
-	name, err := windows.UTF16PtrFromString(mutexName)
+	instanceName := instance.Name(dataFlag)
+	name, err := windows.UTF16PtrFromString(instanceName)
 	if err != nil {
 		return err
 	}
@@ -65,6 +62,10 @@ func run(dir string, autostart bool) error {
 	log.SetOutput(f)
 
 	a := newApp(storage.Store{Dir: dir}, win.CurrentSession())
+	a.dataFlag = dataFlag
+	if err := instance.WatchSettings(instanceName, a.reloadSettings); err != nil {
+		log.Printf("settings changes will need a restart of Afterboot: %v", err)
+	}
 	firstRun := a.loadSettings()
 	if firstRun && !testing {
 		if err := win.SetAutoStart(true); err != nil {

@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Settings struct {
 	SnapshotMinutes  int   `json:"snapshotMinutes"`
@@ -9,11 +12,11 @@ type Settings struct {
 	CountdownSeconds int   `json:"countdownSeconds"`
 	MaxAgeHours      int   `json:"maxAgeHours"` // 0 means no limit
 	Paused           bool  `json:"paused"`
-	Apps             Rules `json:"apps,omitempty"`
+	Apps             Rules `json:"apps"`
 }
 
 func DefaultSettings() Settings {
-	return Settings{SnapshotMinutes: 5, BootDelaySeconds: 20, ShowCountdown: true, CountdownSeconds: 10}
+	return Settings{SnapshotMinutes: 5, BootDelaySeconds: 20, ShowCountdown: true, CountdownSeconds: 10, Apps: Rules{}}
 }
 
 // Normalized pulls hand-edited values back into a sensible range.
@@ -22,6 +25,13 @@ func (s Settings) Normalized() Settings {
 	s.BootDelaySeconds = min(max(s.BootDelaySeconds, 0), 3600)
 	s.CountdownSeconds = min(max(s.CountdownSeconds, 1), 300)
 	s.MaxAgeHours = min(max(s.MaxAgeHours, 0), 24*365)
+	apps := Rules{}
+	for app, rule := range s.Apps {
+		if rule == RuleLaunch || rule == RuleReposition || rule == RuleNever {
+			apps[strings.ToLower(app)] = rule
+		}
+	}
+	s.Apps = apps
 	return s
 }
 

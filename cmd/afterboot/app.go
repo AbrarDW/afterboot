@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"afterboot/internal/core"
 	"afterboot/internal/dialog"
+	"afterboot/internal/instance"
 	"afterboot/internal/restore"
 	"afterboot/internal/storage"
 	"afterboot/internal/tray"
@@ -21,6 +23,9 @@ type app struct {
 	store   storage.Store
 	session core.Session
 	tray    *tray.Tray
+	// dataFlag is the --data value to pass on to the settings window.
+	dataFlag string
+	wake     chan struct{} // the snapshot interval may have changed
 
 	busy       sync.Mutex    // held during a restore or a save by hand
 	waiting    atomic.Bool   // in the delay after sign-in
@@ -37,7 +42,7 @@ type app struct {
 }
 
 func newApp(store storage.Store, session core.Session) *app {
-	a := &app{store: store, session: session, restoreNow: make(chan struct{}, 1)}
+	a := &app{store: store, session: session, restoreNow: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 	a.tray = &tray.Tray{
 		OnBalloonClick: func() { go a.showReport() },
 		OnShutdown:     a.onShutdown,
@@ -49,6 +54,9 @@ func newApp(store storage.Store, session core.Session) *app {
 	a.tray.Items = []tray.Item{
 		{Label: "Restore now", Run: func() { go a.onRestore() }},
 		{Label: "Save snapshot now", Run: func() { go a.onSave() }},
+		{},
+		{Label: "View last snapshot", Run: func() { a.openWindow("snapshot") }},
+		{Label: "Settings", Run: func() { a.openWindow("settings") }},
 		{},
 		{Label: "Pause", Run: a.onPause, Checked: func() bool { return a.currentSettings().Paused }},
 		{Label: "Start at sign-in", Run: a.onAutoStart, Checked: win.AutoStartEnabled},
@@ -71,6 +79,43 @@ func (a *app) loadSettings() bool {
 		log.Printf("using default settings: %v", err)
 	}
 	return false
+}
+
+// reloadSettings picks up changes made in the settings window.
+func (a *app) reloadSettings() {
+	a.mu.Lock()
+	set, err := a.store.LoadSettings()
+	if err == nil {
+		a.settings = set
+	}
+	a.mu.Unlock()
+	if err != nil {
+		log.Printf("keeping the current settings: %v", err)
+		return
+	}
+	log.Print("settings changed")
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+// openWindow starts the settings window as a separate process.
+func (a *app) openWindow(view string) {
+	args := []string{"--view", view}
+	if a.dataFlag != "" {
+		args = append(args, "--data", a.dataFlag)
+	}
+	exe, err := instance.Sibling(instance.UIExe)
+	if err == nil {
+		cmd := exec.Command(exe, args...)
+		if err = cmd.Start(); err == nil {
+			go cmd.Wait()
+			return
+		}
+	}
+	log.Print(err)
+	a.tell("Couldn't open the window", err.Error())
 }
 
 func (a *app) currentSettings() core.Settings {
@@ -106,7 +151,15 @@ func (a *app) background(autostart bool) {
 	a.busy.Unlock()
 	for {
 		a.autoSave("automatic")
-		time.Sleep(time.Duration(a.currentSettings().SnapshotMinutes) * time.Minute)
+		last := time.Now()
+		for due := false; !due; {
+			next := last.Add(time.Duration(a.currentSettings().SnapshotMinutes) * time.Minute)
+			select {
+			case <-time.After(time.Until(next)):
+				due = true
+			case <-a.wake:
+			}
+		}
 	}
 }
 
@@ -283,10 +336,11 @@ func (a *app) onPause() {
 	a.mu.Lock()
 	a.settings.Paused = !a.settings.Paused
 	set := a.settings
+	err := a.store.SaveSettings(set)
 	a.mu.Unlock()
 	a.tray.SetTip(tip(set.Paused))
 	log.Printf("paused: %v", set.Paused)
-	if err := a.store.SaveSettings(set); err != nil {
+	if err != nil {
 		log.Print(err)
 		a.tell("Couldn't save that setting", err.Error())
 	}
