@@ -2,6 +2,11 @@
 
 Reopens your apps and windows after you restart, shut down or sign out of Windows 11, and puts them back where they were.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-dark.png">
+  <img src="docs/desktop-light.png" alt="The Desktop screen: a map of two screens showing each saved window in its place, with the rules for the selected app beside it" width="720">
+</picture>
+
 ## Install
 
 Run `afterboot-setup-<version>.exe`. It installs for your account only and doesn't need administrator rights.
@@ -21,6 +26,20 @@ Afterboot lives near the clock, possibly behind the **^** arrow. Click its icon 
 - **Pause** stops automatic saving and restoring until you turn it off.
 
 After you sign in, Afterboot waits a moment, shows a short countdown, then reopens your apps.
+
+Choose how long it waits, and how often it saves, in **Settings**:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png">
+  <img src="docs/settings-light.png" alt="The Settings screen: the steps from sign-in to apps reopening, with the snapshot options below" width="720">
+</picture>
+
+The **Rules** screen lists every app you have made a choice for:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/rules-dark.png">
+  <img src="docs/rules-light.png" alt="The Rules screen: Microsoft Edge is always launched and Notepad is never restored" width="720">
+</picture>
 
 ## Limits
 
