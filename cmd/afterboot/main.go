@@ -20,7 +20,14 @@ import (
 func main() {
 	dir := flag.String("data", "", "use this folder for Afterboot's files (for testing)")
 	autostart := flag.Bool("autostart", false, "started by Windows at sign-in")
+	quit := flag.Bool("quit", false, "close the copy running from this folder, for the installer")
 	flag.Parse()
+	if *quit {
+		if err := win.CloseSiblings(instance.TrayExe, instance.UIExe); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*dir, *autostart); err != nil {
 		log.Print(err)
 		messageBox(err.Error())

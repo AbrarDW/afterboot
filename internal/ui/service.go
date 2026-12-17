@@ -81,6 +81,7 @@ func (s *Service) SaveSettings(set core.Settings) (core.Settings, error) {
 
 func (s *Service) SetStartAtSignIn(on bool) (bool, error) {
 	err := win.SetAutoStart(on)
+	s.changed() // so the tray app logs it
 	return win.AutoStartEnabled(), err
 }
 

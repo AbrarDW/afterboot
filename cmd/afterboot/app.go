@@ -93,7 +93,7 @@ func (a *app) reloadSettings() {
 		log.Printf("keeping the current settings: %v", err)
 		return
 	}
-	log.Print("settings changed")
+	log.Printf("settings changed (start at sign-in: %v)", win.AutoStartEnabled())
 	select {
 	case a.wake <- struct{}{}:
 	default:
@@ -132,7 +132,7 @@ func tip(paused bool) string {
 }
 
 func (a *app) run(autostart bool) error {
-	log.Printf("started; signed in at %s", time.Unix(0, int64(a.session)).Format(time.DateTime))
+	log.Printf("started (by Windows: %v, start at sign-in: %v); signed in at %s", autostart, win.AutoStartEnabled(), time.Unix(0, int64(a.session)).Format(time.DateTime))
 	if err := a.store.PromoteOldSession(a.session); err != nil {
 		log.Printf("couldn't use the last automatic snapshot: %v", err)
 	}

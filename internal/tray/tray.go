@@ -17,6 +17,9 @@ var (
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
 	pShutdownParams = kernel32.NewProc("SetProcessShutdownParameters")
+	pGetModule      = kernel32.NewProc("GetModuleHandleW")
+	pGetMetrics     = user32.NewProc("GetSystemMetrics")
+	pLoadImage      = user32.NewProc("LoadImageW")
 
 	pRegisterClass   = user32.NewProc("RegisterClassExW")
 	pRegisterMessage = user32.NewProc("RegisterWindowMessageW")
@@ -168,9 +171,22 @@ func (t *Tray) data(flags uint32) notifyData {
 
 func (t *Tray) addIcon() {
 	d := t.data(nifMessage | nifIcon | nifTip)
-	d.icon, _, _ = pLoadIcon.Call(0, 32512) // the standard application icon, for now
+	d.icon = loadIcon()
 	copyText(d.tip[:], t.Tip)
 	pNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&d)))
+}
+
+func loadIcon() uintptr {
+	const ownIcon, standardIcon = 3, 32512 // ownIcon is set in winres.json
+	const imageIcon, smallWidth, smallHeight = 1, 49, 50
+	module, _, _ := pGetModule.Call(0)
+	w, _, _ := pGetMetrics.Call(smallWidth)
+	h, _, _ := pGetMetrics.Call(smallHeight)
+	if icon, _, _ := pLoadImage.Call(module, ownIcon, imageIcon, w, h, 0); icon != 0 {
+		return icon
+	}
+	icon, _, _ := pLoadIcon.Call(0, standardIcon)
+	return icon
 }
 
 func copyText(dst []uint16, s string) {
