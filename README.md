@@ -16,8 +16,8 @@ Afterboot lives near the clock, possibly behind the **^** arrow. Click its icon 
 
 - **Restore now** reopens your previous session, or the last snapshot you saved yourself.
 - **Save snapshot now** remembers what is open right now.
-- **View last snapshot** shows what will reopen. You can also choose a rule for each app there.
-- **Settings** has the timing options and app rules.
+- **View last snapshot** opens a map of your screens with each saved window in its place. Select a window to choose what happens to that app, such as **Never restore**.
+- **Settings** has the timing options.
 - **Pause** stops automatic saving and restoring until you turn it off.
 
 After you sign in, Afterboot waits a moment, shows a short countdown, then reopens your apps.
@@ -33,6 +33,10 @@ After you sign in, Afterboot waits a moment, shows a short countdown, then reope
 ## Your data
 
 Everything stays on your PC in `%LOCALAPPDATA%\Afterboot`. Snapshots contain program paths, launch arguments and folder paths as readable text. Window titles aren't stored.
+
+## Credits
+
+The window uses the Hanken Grotesk font, under the [SIL Open Font License](frontend/public/font-license.txt).
 
 ## Build
 

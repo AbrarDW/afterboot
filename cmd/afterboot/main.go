@@ -70,8 +70,14 @@ func run(dir string, autostart bool) error {
 
 	a := newApp(storage.Store{Dir: dir}, win.CurrentSession())
 	a.dataFlag = dataFlag
-	if err := instance.WatchSettings(instanceName, a.reloadSettings); err != nil {
-		log.Printf("settings changes will need a restart of Afterboot: %v", err)
+	for message, run := range map[string]func(){
+		instance.SettingsChanged: a.reloadSettings,
+		instance.SaveNow:         func() { a.onSave(false) },
+		instance.RestoreNow:      func() { go a.onRestore() },
+	} {
+		if err := instance.Watch(instanceName, message, run); err != nil {
+			log.Printf("the settings window can't send %q: %v", message, err)
+		}
 	}
 	firstRun := a.loadSettings()
 	if firstRun && !testing {

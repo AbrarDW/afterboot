@@ -31,12 +31,17 @@ func Name(dataFlag string) string {
 	return name
 }
 
-func eventName(name string) (*uint16, error) { return windows.UTF16PtrFromString(name + "-settings") }
+// What the settings window can tell the tray app.
+const (
+	SettingsChanged = "settings"
+	SaveNow         = "save"
+	RestoreNow      = "restore"
+)
 
-// WatchSettings calls changed whenever the settings window saves something.
-// Nothing runs while it waits.
-func WatchSettings(name string, changed func()) error {
-	n, err := eventName(name)
+// Watch calls run each time the settings window sends message. Nothing runs
+// while it waits.
+func Watch(name, message string, run func()) error {
+	n, err := windows.UTF16PtrFromString(name + "-" + message)
 	if err != nil {
 		return err
 	}
@@ -49,22 +54,22 @@ func WatchSettings(name string, changed func()) error {
 			if r, err := windows.WaitForSingleObject(event, windows.INFINITE); err != nil || r != windows.WAIT_OBJECT_0 {
 				return
 			}
-			changed()
+			run()
 		}
 	}()
 	return nil
 }
 
-// SettingsChanged tells the tray app, if it is running, to read the settings again.
-func SettingsChanged(name string) {
-	n, err := eventName(name)
+// Send passes message to the tray app. It reports false if that isn't running.
+func Send(name, message string) bool {
+	n, err := windows.UTF16PtrFromString(name + "-" + message)
 	if err != nil {
-		return
+		return false
 	}
 	event, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, n)
 	if err != nil {
-		return // not running; it reads the file when it starts
+		return false
 	}
 	defer windows.CloseHandle(event)
-	windows.SetEvent(event)
+	return windows.SetEvent(event) == nil
 }

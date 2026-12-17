@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, useId, watch } from 'vue'
+import { ref, watch } from 'vue'
 
-const props = defineProps<{ label: string; hint?: string; unit: string; min: number; max: number; value: number; disabled?: boolean }>()
+const props = defineProps<{ label: string; unit: string; min: number; max: number; value: number; disabled?: boolean }>()
 const emit = defineEmits<{ change: [value: number] }>()
 
 const text = ref(String(props.value))
-const id = useId()
 watch(() => props.value, (v) => (text.value = String(v)))
 
 function commit() {
@@ -21,14 +20,8 @@ function commit() {
 </script>
 
 <template>
-  <div class="row">
-    <div>
-      <label :for="id">{{ label }}</label>
-      <p v-if="hint">{{ hint }}</p>
-    </div>
-    <span class="number">
-      <input :id="id" v-model="text" type="number" :min :max :disabled @change="commit" />
-      {{ unit }}
-    </span>
-  </div>
+  <span class="number">
+    <input v-model="text" type="number" :aria-label="label" :min :max :disabled @change="commit" />
+    {{ unit }}
+  </span>
 </template>

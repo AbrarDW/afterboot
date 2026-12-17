@@ -53,9 +53,9 @@ func newApp(store storage.Store, session core.Session) *app {
 	}
 	a.tray.Items = []tray.Item{
 		{Label: "Restore now", Run: func() { go a.onRestore() }},
-		{Label: "Save snapshot now", Run: func() { go a.onSave() }},
+		{Label: "Save snapshot now", Run: func() { go a.onSave(true) }},
 		{},
-		{Label: "View last snapshot", Run: func() { a.openWindow("snapshot") }},
+		{Label: "View last snapshot", Run: func() { a.openWindow("desktop") }},
 		{Label: "Settings", Run: func() { a.openWindow("settings") }},
 		{},
 		{Label: "Pause", Run: a.onPause, Checked: func() bool { return a.currentSettings().Paused }},
@@ -85,10 +85,14 @@ func (a *app) loadSettings() bool {
 func (a *app) reloadSettings() {
 	a.mu.Lock()
 	set, err := a.store.LoadSettings()
+	pauseChanged := err == nil && set.Paused != a.settings.Paused
 	if err == nil {
 		a.settings = set
 	}
 	a.mu.Unlock()
+	if pauseChanged {
+		a.pauseChanged(set.Paused)
+	}
 	if err != nil {
 		log.Printf("keeping the current settings: %v", err)
 		return
@@ -293,7 +297,9 @@ func (a *app) tryBusy() bool {
 	return false
 }
 
-func (a *app) onSave() {
+// onSave saves what Restore now will reopen. Without announce, only problems are
+// shown, because the settings window reports success itself.
+func (a *app) onSave(announce bool) {
 	if !a.tryBusy() {
 		return
 	}
@@ -305,6 +311,10 @@ func (a *app) onSave() {
 		return
 	}
 	log.Printf("saved by hand: %d windows", len(snap.Windows))
+	a.autoSave("automatic") // so what comes back after a restart is up to date too
+	if !announce {
+		return
+	}
 	a.tell("Snapshot saved", fmt.Sprintf("Windows remembered: %d. Restore now will reopen them.", len(snap.Windows)))
 }
 
@@ -338,13 +348,17 @@ func (a *app) onPause() {
 	set := a.settings
 	err := a.store.SaveSettings(set)
 	a.mu.Unlock()
-	a.tray.SetTip(tip(set.Paused))
-	log.Printf("paused: %v", set.Paused)
+	a.pauseChanged(set.Paused)
 	if err != nil {
 		log.Print(err)
 		a.tell("Couldn't save that setting", err.Error())
 	}
-	if !set.Paused {
+}
+
+func (a *app) pauseChanged(paused bool) {
+	a.tray.SetTip(tip(paused))
+	log.Printf("paused: %v", paused)
+	if !paused {
 		go a.autoSave("automatic")
 	}
 }

@@ -20,7 +20,7 @@ import (
 
 func main() {
 	dir := flag.String("data", "", "use this folder for Afterboot's files (for testing)")
-	view := flag.String("view", "settings", "where to start: "+strings.Join(ui.Views, ", "))
+	view := flag.String("view", "desktop", "where to start: "+strings.Join(ui.Views, ", "))
 	flag.Parse()
 	if err := run(*dir, *view); err != nil {
 		text, _ := windows.UTF16PtrFromString("Couldn't open the window: " + err.Error())
@@ -44,5 +44,5 @@ func run(dataFlag, view string) error {
 		return err
 	}
 	name := instance.Name(dataFlag)
-	return ui.Run(storage.Store{Dir: dir}, files, view, strings.ReplaceAll(name, `\`, "-"), func() { instance.SettingsChanged(name) })
+	return ui.Run(storage.Store{Dir: dir}, files, view, strings.ReplaceAll(name, `\`, "-"), func(message string) bool { return instance.Send(name, message) })
 }

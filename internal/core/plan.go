@@ -10,6 +10,7 @@ const (
 	ActionAdmin       Action = "needs administrator"
 	ActionSkip        Action = "skipped"
 	ActionLeave       Action = "left to open by itself"
+	ActionNever       Action = "never restored"
 )
 
 type Step struct {
@@ -76,6 +77,20 @@ func Plan(saved, open []Window, rules Rules) []Step {
 		}
 		seen[key] = true
 		steps = append(steps, s)
+	}
+	return steps
+}
+
+// Preview says what a restore would do with each saved window if nothing were
+// open, without hiding any.
+func Preview(saved []Window, rules Rules) []Step {
+	var steps []Step
+	for _, w := range Expand(saved) {
+		if rule := rules.For(w); rule == RuleNever {
+			steps = append(steps, Step{Action: ActionNever, Window: w})
+		} else {
+			steps = append(steps, decide(w, false, rule))
+		}
 	}
 	return steps
 }

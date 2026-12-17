@@ -70,6 +70,9 @@ func RuleKey(w Window) string {
 
 func (r Rules) For(w Window) Rule { return r[RuleKey(w)] }
 
+// RestoresItself reports whether the app brings back its own windows.
+func RestoresItself(w Window) bool { return selfRestoring[ExeName(w.Exe)] }
+
 // browserProfileArgs keeps the arguments that choose a browser profile and drops
 // the rest, which may include links that were opened long ago.
 func browserProfileArgs(args string) string {
